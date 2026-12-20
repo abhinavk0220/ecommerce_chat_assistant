@@ -1,0 +1,17 @@
+# What `gcloud run deploy --source .` uploads to Cloud Build.
+# Allowlist, same as .dockerignore: .env, .venv, .git and local data never leave the machine.
+*
+!Dockerfile
+!.dockerignore
+!requirements.txt
+!backend/
+!backend/**
+!frontend/
+!frontend/**
+!data/
+!data/raw/
+!data/raw/**
+!data/structured/
+!data/structured/**
+**/__pycache__
+**/*.pyc
