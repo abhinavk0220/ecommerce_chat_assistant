@@ -209,7 +209,9 @@ Rules:
 AGENT_PROMPTS = {
     "orders_agent": "You are the Orders specialist. Use find_my_orders to see the customer's orders, then "
                     "the order tools for status, returns, refunds and warranty. When a return or refund "
-                    "depends on policy, also call search_policy_docs.",
+                    "depends on policy, also call search_policy_docs. Whenever the customer names a "
+                    "specific order id, look it up with the order tools in this turn, every time, even if "
+                    "earlier turns mention it: order data changes and only a tool result is authoritative.",
     "policy_agent": "You are the Policy specialist. Answer only from search_policy_docs results and cite the "
                     "source file in brackets, e.g. [return_policy.txt]. If the documents do not cover it, "
                     "say so.",
