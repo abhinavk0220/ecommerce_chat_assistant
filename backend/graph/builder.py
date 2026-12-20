@@ -1,4 +1,4 @@
-"""
+r"""
 Builds the LangGraph state machine and runs one chat turn through it.
 
 START -> pre_router --(greeting/date/empty)--------------------------> output_guard -> END
