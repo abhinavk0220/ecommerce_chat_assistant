@@ -125,7 +125,7 @@ REGISTRY: dict[str, ToolSpec] = {s.name: s for s in [
              "Returns text chunks with their source file names to cite.",
              _obj({"query": {"type": "string", "description": "What to look up"}}, ["query"]), _policy),
     ToolSpec("search_products", "Search the product catalog by category, max price, brand or tags.",
-             _obj({"category": {"type": "string", "description": "laptop, headphones, mouse or keyboard"},
+             _obj({"category": {"type": "string", "description": "laptop, headphones, mouse, keyboard, monitor, smartwatch, speaker or tablet"},
                    "max_price": {"type": "number", "description": "Maximum price in INR"},
                    "brand": {"type": "string"},
                    "required_tags": {"type": "array", "items": {"type": "string"},

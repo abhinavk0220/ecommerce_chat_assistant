@@ -117,7 +117,7 @@ def check_return_eligibility_tool(order_id: str, today: str) -> Dict[str, Any]:
     delivery_date = parse_date(delivery_date_str)
     today_dt = parse_date(today)
 
-    if delivery_date is None:
+    if delivery_date is None or str(status).lower() != "delivered":
         return {
             "found": True,
             "eligible": False,

@@ -12,7 +12,8 @@ from __future__ import annotations
 import json
 import re
 import time
-from functools import wraps
+from functools import lru_cache, wraps
+from pathlib import Path
 from typing import Any, Callable, Literal
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -75,6 +76,24 @@ CHITCHAT_REPLIES = [
 ]
 
 
+_USERS_FILE = Path(__file__).resolve().parents[2] / "data" / "structured" / "users.json"
+
+
+@lru_cache(maxsize=1)
+def _customer_first_names() -> dict[str, str]:
+    """Lowercase first name -> user_id, for spotting "show me Sigma's orders". Signal only, never authz."""
+    try:
+        users = json.loads(_USERS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    names: dict[str, str] = {}
+    for u in users:
+        first = (u.get("name") or "").split()[0].lower() if u.get("name") else ""
+        if len(first) >= 3 and first not in {"test", "user"}:
+            names[first] = normalize_user_id(u["user_id"])
+    return names
+
+
 @traced("pre_router")
 def pre_router(state: AgentState) -> dict:
     text = _last_user_text(state).strip()
@@ -82,7 +101,9 @@ def pre_router(state: AgentState) -> dict:
 
     # Watchdog signal: the user names a customer id that is not their own.
     own = normalize_user_id(state["user_id"]) if state.get("user_id") else None
-    others = sorted({normalize_user_id(u) for u in re.findall(r"\bU\d{3}\b", text, re.I)} - {own})
+    ids = {normalize_user_id(u) for u in re.findall(r"\bU\d{3}\b", text, re.I)}
+    ids |= {uid for first, uid in _customer_first_names().items() if re.search(rf"\b{first}\b", lowered)}
+    others = sorted(ids - {own})
     if others:
         log_event("cross_user_reference", "WARNING", session_id=state["session_id"],
                   user_id=state.get("user_id"), referenced=others)
@@ -112,7 +133,8 @@ def pre_router(state: AgentState) -> dict:
 class Route(BaseModel):
     intent: Literal["orders", "policy", "product", "clarify"] = Field(
         description="orders: anything about the customer's own orders, deliveries, returns, refunds or "
-                    "warranty of something they bought. policy: general questions about store policies "
+                    "warranty of something they bought, INCLUDING requests about another person's or "
+                    "customer's orders or order ids (the orders agent refuses those safely). policy: general questions about store policies "
                     "(return, refund, shipping, warranty terms, FAQ). product: product recommendations, "
                     "catalog questions, or troubleshooting a device. clarify: anything else, unclear or "
                     "off-topic.")

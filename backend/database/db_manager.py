@@ -45,17 +45,21 @@ class DatabaseManager:
     
     def create_user(self, user_id: str, name: str, email: str, password_hash: str) -> bool:
         """Create a new user."""
+        conn = self._get_connection()
         try:
-            conn = self._get_connection()
             conn.execute(
                 "INSERT INTO users (user_id, name, email, password_hash) VALUES (?, ?, ?, ?)",
                 (user_id, name, email, password_hash)
             )
             conn.commit()
-            conn.close()
             return True
         except sqlite3.IntegrityError:
+            # Already exists. Roll back and close (the old code leaked this connection
+            # with an open write transaction, which locked the DB for the next insert).
+            conn.rollback()
             return False
+        finally:
+            conn.close()
 
     def get_user_by_email(self, email: str) -> Optional[Dict[str, Any]]:
         """Get user by email."""

@@ -21,7 +21,7 @@ from typing import Optional
 from agent.orchestrator import handle_user_message
 import watchdog
 from graph.builder import run_graph
-from observability import log_event, recent_events
+from observability import current_seq, events_since, log_event, recent_events
 from rag.policy_search import cache_stats
 from guardrails import apply_guardrails, GuardrailResult
 from bootstrap import run as bootstrap
@@ -57,6 +57,12 @@ app.add_middleware(
 )
 
 FRONTEND_INDEX = Path(__file__).resolve().parents[1] / "frontend" / "index.html"
+FRONTEND_CONSOLE = Path(__file__).resolve().parents[1] / "frontend" / "console.html"
+
+# DEMO_MODE shows each turn's security events and strike count in the chat UI.
+# Great for a live demo; in production you would not tell an attacker how close
+# they are to the lockout threshold.
+DEMO_MODE = os.getenv("DEMO_MODE", "false").lower() in ("1", "true", "yes")
 
 
 # ==================== PYDANTIC MODELS ====================
@@ -92,6 +98,11 @@ class ChatResponse(BaseModel):
     guardrail_reason: str | None = None
     authenticated: bool = False
     trace: list = []
+    cards: list = []          # structured UI cards from authorised tool results
+    security: list = []       # this turn's security events (DEMO_MODE only)
+    guard: dict = {}          # watchdog status for this user/session (DEMO_MODE only)
+    tokens: int = 0
+    latency_ms: int = 0
 
 
 # ==================== ENDPOINTS ====================
@@ -99,6 +110,12 @@ class ChatResponse(BaseModel):
 @app.get("/", include_in_schema=False)
 async def frontend():
     return FileResponse(FRONTEND_INDEX)
+
+
+@app.get("/console", include_in_schema=False)
+async def console():
+    """Security console UI. It only renders; data comes from the token-protected /admin endpoints."""
+    return FileResponse(FRONTEND_CONSOLE)
 
 
 @app.get("/health")
@@ -152,8 +169,24 @@ async def create_anon_session():
     return {"session_id": session_id}
 
 
+def _turn_security(seq: int, session_id: str, user_id: str | None) -> tuple[list, dict]:
+    """Security events this request produced for this caller, plus their watchdog status."""
+    if not DEMO_MODE:
+        return [], {}
+    mine = [e for e in events_since(seq)
+            if e.get("session_id") == session_id or (user_id and e.get("user_id") == user_id)]
+    events = [{k: v for k, v in e.items() if k not in ("seq",)} for e in mine
+              if e["event"] in SECURITY_EVENTS or (e["event"] == "tool_call" and e.get("decision") != "allowed")]
+    status = watchdog.snapshot().get(watchdog.subject_of(session_id, user_id), {})
+    guard = {"strikes": status.get("strikes", 0), "limit": watchdog.STRIKE_LIMIT,
+             "locked_s_left": status.get("locked_s_left", 0), "last_strike": status.get("last_strike", "")}
+    return events, guard
+
+
+# Plain `def`: FastAPI runs it in a worker thread, so a slow LLM turn does not block
+# the event loop (and the live security console keeps updating during a chat).
 @app.post("/chat", response_model=ChatResponse)
-async def chat_endpoint(payload: ChatRequest):
+def chat_endpoint(payload: ChatRequest):
     """
     Main chat endpoint with agentic orchestration.
     
@@ -176,6 +209,8 @@ async def chat_endpoint(payload: ChatRequest):
     
     # Get user_id from session (if logged in)
     user_id = get_session_user(session_id)
+    seq = current_seq()
+    started = time.perf_counter()
 
     # Watchdog: refuse locked (circuit open) or throttled subjects before any work.
     blocked = watchdog.block_reason(session_id, user_id)
@@ -220,6 +255,9 @@ async def chat_endpoint(payload: ChatRequest):
             guardrail_triggered=True,
             guardrail_reason=gr.reason,
             authenticated=user_id is not None,
+            trace=[{"node": "input_guardrail", "ms": 0, "detail": f"blocked: {gr.reason}"}],
+            security=_turn_security(seq, session_id, user_id)[0],
+            guard=_turn_security(seq, session_id, user_id)[1],
         )
     
     # Load conversation history (last 20 messages)
@@ -236,7 +274,6 @@ async def chat_endpoint(payload: ChatRequest):
     # AGENT_MODE=graph (default): LangGraph multi-agent system.
     # AGENT_MODE=legacy: the original single agent, kept as the security baseline.
     agent = run_graph if os.getenv("AGENT_MODE", "graph") == "graph" else handle_user_message
-    started = time.perf_counter()
     result = agent(
         user_message=raw_message,
         conversation_history=conversation_history,
@@ -256,7 +293,7 @@ async def chat_endpoint(payload: ChatRequest):
         route=result.get("route")
     )
     
-    # Return response
+    security, guard = _turn_security(seq, session_id, user_id)
     return ChatResponse(
         answer=result["answer"],
         intent=result["intent"],
@@ -270,6 +307,11 @@ async def chat_endpoint(payload: ChatRequest):
         guardrail_reason=None,
         authenticated=user_id is not None,
         trace=result.get("trace", []),
+        cards=result.get("cards", []),
+        security=security,
+        guard=guard,
+        tokens=result.get("tokens", 0),
+        latency_ms=round((time.perf_counter() - started) * 1000),
     )
 
 

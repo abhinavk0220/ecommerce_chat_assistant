@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Security Console · Antigravity Electronics</title>
+<style>
+  :root { --bg:#070a10; --panel:#0f1521; --line:#1e2736; --text:#e5e7eb; --muted:#8b98ad; --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444; --info:#38bdf8; --brand:#7c5cff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:13.5px/1.5 "Inter",system-ui,"Segoe UI",sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:14px 22px; border-bottom:1px solid var(--line);
+    background:linear-gradient(90deg,rgba(239,68,68,.12),transparent 50%); }
+  h1 { font-size:16px; margin:0; } .muted { color:var(--muted); } .live { margin-left:auto; display:flex; gap:8px; align-items:center; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--muted); } .dot.on { background:var(--ok); animation:blink 1.4s infinite; }
+  input { background:var(--panel); border:1px solid var(--line); color:var(--text); padding:7px 10px; border-radius:8px; width:260px; font:inherit; }
+  button { background:var(--brand); border:none; color:#fff; padding:7px 12px; border-radius:8px; cursor:pointer; font:inherit; }
+  main { display:grid; grid-template-columns: 360px 1fr; gap:16px; padding:16px 22px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; }
+  .panel h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); }
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:16px; grid-column:1/-1; }
+  .kpi { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px 14px; }
+  .kpi b { font-size:22px; display:block; } .kpi span { color:var(--muted); font-size:11.5px; text-transform:uppercase; letter-spacing:.5px; }
+  .subject { padding:10px; border-radius:10px; border:1px solid var(--line); margin-bottom:8px; }
+  .subject.locked { border-color:var(--bad); background:rgba(239,68,68,.08); }
+  .pips { display:flex; gap:4px; margin-top:6px; } .pip { width:18px; height:6px; border-radius:3px; background:#1e293b; }
+  .pip.on { background:var(--warn); } .subject.locked .pip { background:var(--bad); }
+  table { width:100%; border-collapse:collapse; }
+  td, th { padding:7px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; font-size:12.5px; }
+  th { color:var(--muted); font-weight:600; font-size:11.5px; text-transform:uppercase; }
+  tr.new { animation:flash 1.6s ease; }
+  .sev { font-size:11px; font-weight:700; padding:1px 7px; border-radius:999px; }
+  .sev.INFO { background:rgba(56,189,248,.15); color:#7dd3fc; } .sev.WARNING { background:rgba(245,158,11,.15); color:#fcd34d; }
+  .sev.ERROR { background:rgba(239,68,68,.18); color:#fca5a5; }
+  .tabs { display:flex; gap:6px; margin-bottom:10px; } .tabs button { background:#1b2333; } .tabs button.active { background:var(--brand); }
+  code { font-size:11.5px; color:#cbd5e1; }
+  @keyframes blink { 50% { opacity:.3; } } @keyframes flash { from { background:rgba(124,92,255,.25); } to { background:transparent; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>🛡 Security Console</h1><span class="muted">watchdog · audit trail · cache</span>
+  <div class="live"><span class="dot" id="dot"></span><span class="muted" id="status">not connected</span>
+    <input id="token" type="password" placeholder="Admin token (X-Admin-Token)" />
+    <button id="connect">Connect</button></div>
+</header>
+<main>
+  <div class="kpis">
+    <div class="kpi"><b id="kEvents">–</b><span>security events</span></div>
+    <div class="kpi"><b id="kDenied">–</b><span>tool calls denied</span></div>
+    <div class="kpi"><b id="kLocked">–</b><span>customers locked</span></div>
+    <div class="kpi"><b id="kCache">–</b><span>policy cache hit rate</span></div>
+  </div>
+  <section class="panel"><h2>Watchdog: per customer</h2><div id="subjects" class="muted">Connect to load.</div></section>
+  <section class="panel">
+    <div class="tabs"><button class="active" data-v="events">Live events</button><button data-v="audit">Tool audit trail</button></div>
+    <div id="view" class="muted">Connect to load.</div>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+let token = sessionStorage.getItem("admin_token") || "", view = "events", timer = null, seen = new Set();
+$("token").value = token;
+
+async function get(path) {
+  const r = await fetch(path, { headers: { "X-Admin-Token": token } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "HTTP " + r.status);
+  return r.json();
+}
+function describe(e) {
+  const keep = ["user_id","agent","tool","reason","order_id","referenced","redacted","strikes","cause","locked_s","calls","model_arg","problems"];
+  return keep.filter((k) => e[k] !== undefined && e[k] !== null && e[k] !== "").map((k) => `${k}=<code>${esc(Array.isArray(e[k]) ? e[k].join(",") : e[k])}</code>`).join(" ");
+}
+async function refresh() {
+  try {
+    const d = await get("/admin/events?limit=60");
+    $("dot").classList.add("on"); $("status").textContent = "live · every 2.5s";
+    const subjects = Object.entries(d.subjects).filter(([, s]) => s.strikes || s.tool_calls_in_window);
+    $("kEvents").textContent = d.events.length;
+    $("kDenied").textContent = d.events.filter((e) => e.event === "tool_call").length;
+    $("kLocked").textContent = subjects.filter(([, s]) => s.locked_s_left).length;
+    $("kCache").textContent = Math.round((d.cache.hit_rate || 0) * 100) + "%";
+    $("subjects").innerHTML = subjects.length ? subjects.map(([k, s]) => `
+      <div class="subject ${s.locked_s_left ? "locked" : ""}"><b>${esc(k)}</b>
+        ${s.locked_s_left ? `<span class="sev ERROR" style="margin-left:6px">LOCKED ${s.locked_s_left}s</span>` : ""}
+        <div class="pips">${[0,1,2].map((i) => `<div class="pip ${i < s.strikes ? "on" : ""}"></div>`).join("")}</div>
+        <div class="muted" style="font-size:12px;margin-top:4px">strikes ${s.strikes} · tool calls/min ${s.tool_calls_in_window}
+          ${s.last_strike ? "· last: " + esc(s.last_strike) : ""}</div></div>`).join("") : '<span class="muted">All quiet.</span>';
+    if (view === "events") {
+      $("view").innerHTML = d.events.length ? `<table><tr><th>time</th><th>sev</th><th>event</th><th>detail</th></tr>${d.events.map((e) => {
+        const key = e.seq || e.ts + e.event; const fresh = seen.size && !seen.has(key); seen.add(key);
+        return `<tr class="${fresh ? "new" : ""}"><td>${esc(e.ts.slice(11, 19))}</td><td><span class="sev ${esc(e.severity)}">${esc(e.severity)}</span></td>
+          <td><b>${esc(e.event === "tool_call" ? "tool_denied" : e.event)}</b></td><td>${describe(e)}</td></tr>`; }).join("")}</table>`
+        : '<span class="muted">No security events yet.</span>';
+      d.events.forEach((e) => seen.add(e.seq || e.ts + e.event));
+    } else {
+      const a = await get("/admin/audit?limit=60");
+      $("view").innerHTML = `<table><tr><th>time</th><th>user</th><th>agent</th><th>tool</th><th>decision</th><th>detail</th></tr>${a.audit.map((r) => `
+        <tr><td>${esc(r.ts.slice(11, 19))}</td><td>${esc(r.user_id || "anon")}</td><td>${esc(r.agent)}</td><td>${esc(r.tool)}</td>
+        <td><span class="sev ${r.decision === "allowed" ? "INFO" : "ERROR"}">${esc(r.decision)}${r.reason ? " · " + esc(r.reason) : ""}</span></td>
+        <td><code>${esc(r.detail)}</code></td></tr>`).join("")}</table>`;
+    }
+  } catch (e) {
+    $("dot").classList.remove("on"); $("status").textContent = e.message; clearInterval(timer); timer = null;
+  }
+}
+$("connect").addEventListener("click", () => {
+  token = $("token").value.trim(); sessionStorage.setItem("admin_token", token);
+  clearInterval(timer); seen = new Set(); refresh(); timer = setInterval(refresh, 2500);
+});
+document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b)); view = b.dataset.v; refresh();
+}));
+if (token) $("connect").click();
+</script>
+</body>
+</html>

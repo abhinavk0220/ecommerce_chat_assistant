@@ -32,6 +32,19 @@ DUMMY_USERS = [
         "name": "Rohan Sharma",
         "email": "rohan.s@gmail.com",
         "password": "rohan123"
+    },
+    # Demo story characters
+    {
+        "user_id": "U007",
+        "name": "Sigma",
+        "email": "sigma@example.com",
+        "password": "sigma123"
+    },
+    {
+        "user_id": "U008",
+        "name": "Mohan",
+        "email": "mohan@example.com",
+        "password": "mohan123"
     }
 ]
 
@@ -43,7 +56,7 @@ def hash_password(password: str) -> str:
 
 def seed_users():
     """Create dummy users in the database."""
-    print("🌱 Seeding dummy users...")
+    print("Seeding dummy users...")
     
     for user in DUMMY_USERS:
         password_hash = hash_password(user["password"])
@@ -55,12 +68,12 @@ def seed_users():
         )
         
         if success:
-            print(f"✅ Created user: {user['name']} ({user['email']}) - Password: {user['password']}")
+            print(f"Created user: {user['name']} ({user['email']}) - Password: {user['password']}")
         else:
-            print(f"⚠️  User already exists: {user['email']}")
+            print(f"User already exists: {user['email']}")
     
-    print("\n✨ Seeding complete!")
-    print("\n🔑 Login Credentials:")
+    print("\nSeeding complete!")
+    print("\nLogin Credentials:")
     for user in DUMMY_USERS:
         print(f"   Email: {user['email']} | Password: {user['password']}")
 

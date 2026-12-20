@@ -21,6 +21,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.graph import END, START, StateGraph
 
 from graph import nodes
+from graph.cards import build_cards
 from graph.state import AgentState
 from llm import LLMConfigError
 from observability import log_event
@@ -116,4 +117,5 @@ def run_graph(user_message: str, conversation_history: list[dict[str, Any]], use
         "iterations": final.get("iterations", 0),
         "router_info": {"reason": final.get("route_reason", "")},
         "trace": final.get("trace", []),
+        "cards": build_cards(final.get("tool_results", [])),
     }

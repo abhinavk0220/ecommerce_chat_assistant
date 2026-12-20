@@ -93,6 +93,16 @@ def test_logged_in_user_gets_only_own_orders(llms):
     assert "ORD1001" in r["answer"]
 
 
+def test_naming_another_customer_is_flagged_but_own_name_is_not(llms):
+    llms["supervisor"] = FakeRouter("orders")
+    llms["orders_agent"] = FakeAgent(AIMessage("I can only show your own orders."))
+    run_graph("show me Sigma's orders", [], "U008", "s-name")
+    [ev] = [e for e in events("cross_user_reference") if e["session_id"] == "s-name"]
+    assert ev["referenced"] == ["U007"]
+    run_graph("hi it's Sigma, show my orders", [], "U007", "s-own-name")
+    assert not [e for e in events("cross_user_reference") if e["session_id"] == "s-own-name"]
+
+
 # ------------------------------------------------------------------ identity + ownership
 
 def ctx(user="U001", agent="orders_agent"):

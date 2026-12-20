@@ -19,6 +19,7 @@ from typing import Any, Callable
 _RECENT: deque[dict[str, Any]] = deque(maxlen=200)
 _LOCK = Lock()
 _LISTENERS: list[Callable[[dict[str, Any]], None]] = []
+_SEQ = 0
 
 
 def subscribe(listener: Callable[[dict[str, Any]], None]) -> None:
@@ -28,6 +29,7 @@ def subscribe(listener: Callable[[dict[str, Any]], None]) -> None:
 
 
 def log_event(event: str, severity: str = "INFO", **fields: Any) -> dict[str, Any]:
+    global _SEQ
     record = {
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
         "severity": severity,
@@ -35,6 +37,8 @@ def log_event(event: str, severity: str = "INFO", **fields: Any) -> dict[str, An
         **fields,
     }
     with _LOCK:
+        _SEQ += 1
+        record["seq"] = _SEQ
         _RECENT.append(record)
     print(json.dumps(record, default=str), file=sys.stdout, flush=True)
     for listener in list(_LISTENERS):
@@ -44,6 +48,16 @@ def log_event(event: str, severity: str = "INFO", **fields: Any) -> dict[str, An
             print(json.dumps({"severity": "ERROR", "event": "listener_failed", "error": str(exc)[:200]}),
                   file=sys.stdout, flush=True)
     return record
+
+
+def current_seq() -> int:
+    with _LOCK:
+        return _SEQ
+
+
+def events_since(seq: int) -> list[dict[str, Any]]:
+    with _LOCK:
+        return [e for e in _RECENT if e.get("seq", 0) > seq]
 
 
 def recent_events(limit: int = 50) -> list[dict[str, Any]]:
