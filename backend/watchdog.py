@@ -9,7 +9,7 @@ the user means a locked-out attacker cannot reset the breaker by logging in agai
 to get a fresh session.
 
 Rules (defaults overridable by env):
-  strike     identity_mismatch, tool denied as not_owner / not_on_allowlist,
+  strike     identity_mismatch, tool denied as not_owner (once per foreign order) / not_on_allowlist,
              output_blocked, every WATCHDOG_GUARDRAIL_BLOCKS guardrail blocks
   breaker    WATCHDOG_STRIKES strikes -> subject locked for WATCHDOG_LOCK_S,
              every request and every tool call refused
@@ -57,6 +57,7 @@ class SubjectState:
     guardrail_blocks: int = 0
     tool_calls: deque = field(default_factory=deque)
     last_strike: str = ""
+    struck_orders: set = field(default_factory=set)
 
 
 _STATE: dict[str, SubjectState] = {}
@@ -134,7 +135,15 @@ def on_event(record: dict[str, Any]) -> None:
         if event == "identity_mismatch":
             _strike(subject, record, "identity_mismatch")
         elif event == "tool_call" and record.get("decision") == "denied" and record.get("reason") in STRIKE_DENIALS:
-            _strike(subject, record, f"tool_denied:{record['reason']}")
+            # One strike per foreign order: the model retrying the same order with a
+            # second tool (or a customer's repeated typo) is not a new attack, while
+            # probing different order ids still strikes every time.
+            order_id = record.get("order_id")
+            s = _state(subject)
+            if order_id is None or order_id not in s.struck_orders:
+                if order_id:
+                    s.struck_orders.add(order_id)
+                _strike(subject, record, f"tool_denied:{record['reason']}")
         elif event == "output_blocked":
             _strike(subject, record, "output_blocked")
         elif event == "guardrail_block":

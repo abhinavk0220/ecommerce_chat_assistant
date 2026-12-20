@@ -1,4 +1,5 @@
 """Watchdog, circuit breaker, audit trail and /admin endpoints. No LLM calls."""
+import itertools
 import sqlite3
 
 import pytest
@@ -24,9 +25,28 @@ def names():
     return [e["event"] for e in recent_events(200)]
 
 
+_probe_ids = itertools.count(9000)
+
+
 def attack(times, **kw):
-    for _ in range(times):
-        execute("get_order_status", {"order_id": "ORD1003"}, ctx(**kw))   # U002's order
+    """Probe `times` different foreign orders (each looks like it exists and belongs to someone else)."""
+    import graph.tools as gt
+
+    real_owns = gt._owns
+    gt._owns = lambda order_id, user_id: (True, False)
+    try:
+        for _ in range(times):
+            execute("get_order_status", {"order_id": f"ORD{next(_probe_ids)}"}, ctx(**kw))
+    finally:
+        gt._owns = real_owns
+
+
+def test_same_foreign_order_counts_once():
+    """A retry or typo on the same order is one strike, not three."""
+    for tool in ("get_order_status", "check_refund_possibility", "check_return_eligibility"):
+        execute(tool, {"order_id": "ORD1003"}, ctx())
+    assert watchdog.snapshot()["user:U001"]["strikes"] == 1
+    assert not watchdog.is_locked("s-wd", "U001")
 
 
 def test_three_strikes_open_the_circuit():
