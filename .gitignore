@@ -3,3 +3,9 @@ myEnv
 .venv/
 __pycache__/
 *.py[cod]
+
+# Runtime data (rebuilt in the Docker image / at runtime)
+data/assistant.db
+data/vectorstore/
+data/vectorstore_backup/
+*.sqlite3
