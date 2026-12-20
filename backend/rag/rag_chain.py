@@ -6,7 +6,7 @@ RAG chain module.
 This module wires together:
 - The Chroma vector store (retriever)
 - The embedding-based retrieval
-- The Gemini LLM (via our llm_adapter)
+- The Gemini LLM (via llm.generate: retries + fallback model)
 
 It exposes a high-level function `answer_with_rag` that:
 1. Retrieves relevant document chunks for a user query.
@@ -20,7 +20,7 @@ from typing import List, Dict, Any
 from langchain_core.documents import Document
 
 from .vectorstore import get_vectorstore
-from llm_adapter import GEMINI_MODEL_NAME, get_llm
+from llm import generate
 
 def dedupe_docs(docs: List[Document]) -> List[Document]:
     """
@@ -109,11 +109,7 @@ def answer_with_rag(
     prompt = build_rag_prompt(question, context_docs)
 
     # Step 3: call Gemini LLM
-    client = get_llm(provider="gemini")
-    response = client.models.generate_content(
-        model=GEMINI_MODEL_NAME,
-        contents=prompt,
-    )
+    response = generate(prompt, purpose="rag_answer")
 
     answer_text = response.text if hasattr(response, "text") else str(response)
 

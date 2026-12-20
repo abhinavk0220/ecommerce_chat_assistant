@@ -1,9 +1,11 @@
-from backend.llm_adapter import GEMINI_MODEL_NAME, get_llm
+"""Gemini smoke test through the model factory. Run from the repo root: python -m test.test"""
+import sys
+from pathlib import Path
 
-client = get_llm(provider="gemini")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-response = client.models.generate_content(
-    model=GEMINI_MODEL_NAME,
-    contents="Hey! Gemini setup is working. Confirm?",
-)
+from llm import generate, llm_backend, model_chain  # noqa: E402
+
+print(f"backend={llm_backend()} models={model_chain()}")
+response = generate("Hey! Gemini setup is working. Confirm in one sentence.", purpose="smoke_test")
 print(response.text)

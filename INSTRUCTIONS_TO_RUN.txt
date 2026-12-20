@@ -42,7 +42,7 @@ From the repository root in PowerShell:
    repository root with the virtual environment activated:
 
    ```powershell
-   python -m test.test
+   python test/test.py
    ```
 
 6. To run the sample evaluation cases from the backend directory:

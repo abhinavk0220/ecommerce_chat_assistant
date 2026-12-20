@@ -19,7 +19,7 @@ from google.genai import errors, types
 from agent.router import detect_intent
 from agent.tool_definitions import GEMINI_TOOL_DEFINITIONS
 from rag.rag_chain import answer_with_rag
-from llm_adapter import GEMINI_MODEL_NAME, get_llm
+from llm import LLMConfigError, generate, get_client
 
 # Import all tool functions
 from tools.order_tool import get_order_status_tool, find_order_by_id
@@ -214,17 +214,12 @@ def handle_user_message_agentic(
     # ========== AGENTIC LOOP WITH GEMINI FUNCTION CALLING ==========
     
     try:
-        client = get_llm()
-    except ValueError as exc:
-        if not str(exc).startswith("Missing GEMINI_API_KEY"):
-            raise
+        get_client()
+    except LLMConfigError as exc:
         return {
             "intent": intent,
-            "answer": (
-                "API key not configured. Please set GEMINI_API_KEY in the project-root "
-                ".env file."
-            ),
-            "route": "error:no_api_key",
+            "answer": f"The assistant is not configured: {exc}",
+            "route": "error:llm_not_configured",
             "tool_calls": [],
             "iterations": 0,
             "router_info": router_info,
@@ -269,7 +264,6 @@ For personalized queries (orders, returns, refunds, warranty):
 
 Current context:
 - Today's date: {today}
-- Session ID: {session_id}
 
 Your capabilities:
 1. Track orders and shipments
@@ -304,11 +298,7 @@ Available tools: {', '.join([t['name'] for t in GEMINI_TOOL_DEFINITIONS])}
         contents.append({"role": "user", "parts": [{"text": full_user_message}]})
         
         for iteration in range(10):
-            response = client.models.generate_content(
-                model=GEMINI_MODEL_NAME,
-                contents=contents,
-                config=generation_config,
-            )
+            response = generate(contents, generation_config, purpose="agent_loop")
 
             # Better error handling for response
             if not response.candidates:
