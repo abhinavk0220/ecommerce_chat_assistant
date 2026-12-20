@@ -11,10 +11,12 @@ def run_case(message: str):
     print("ROUTE :", result["route"])
     print("\nANSWER:\n", result["answer"])
     print("\nROUTER INFO:", result["router_info"])
-    if result["tool_result"] is not None:
-        print("\nTOOL RESULT:", result["tool_result"])
-    if result["rag_result"] is not None:
-        print("\nRAG RESULT (answer + sources):", result["rag_result"].keys())
+    tool_result = result.get("tool_result")
+    if tool_result is not None:
+        print("\nTOOL RESULT:", tool_result)
+    rag_result = result.get("rag_result")
+    if rag_result is not None:
+        print("\nRAG RESULT (answer + sources):", rag_result.keys())
 
 
 def main():

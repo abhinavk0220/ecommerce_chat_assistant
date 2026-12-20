@@ -67,7 +67,7 @@
 │   ┌─────────────────────────────────────────────────────┐     │
 │   │ A. Configure Gemini with Function Calling           │     │
 │   │    • Load GEMINI_API_KEY                            │     │
-│   │    • Create GenerativeModel with tool definitions   │     │
+│   │    • Create a Google GenAI client with tool definitions │  │
 │   │                                                      │     │
 │   │ B. Build System Prompt                              │     │
 │   │    • Include user_id context (if logged in)         │     │
@@ -350,9 +350,18 @@ formatted_history = [
     {"role": "user", "parts": [{"text": "Return the laptop"}]}
 ]
 
-# Sent to Gemini
-chat = model.start_chat(history=formatted_history)
-response = chat.send_message(new_message)
+# Sent to Gemini with the Google GenAI client
+from dotenv import load_dotenv
+from google import genai
+
+load_dotenv()
+client = genai.Client()
+response = client.models.generate_content(
+    model="gemini-3.8-flash",
+    contents=formatted_history + [
+        {"role": "user", "parts": [{"text": new_message}]}
+    ],
+)
 ```
 
 #### **Level 3: User Identity Context**

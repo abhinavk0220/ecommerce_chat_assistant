@@ -12,16 +12,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 import json
-import os
 import traceback
 
-from dotenv import load_dotenv
-import google.generativeai as genai
+from google.genai import errors, types
 
 from agent.router import detect_intent
 from agent.tool_definitions import GEMINI_TOOL_DEFINITIONS
 from rag.rag_chain import answer_with_rag
-from llm_adapter import get_llm
+from llm_adapter import GEMINI_MODEL_NAME, get_llm
 
 # Import all tool functions
 from tools.order_tool import get_order_status_tool, find_order_by_id
@@ -215,21 +213,16 @@ def handle_user_message_agentic(
     
     # ========== AGENTIC LOOP WITH GEMINI FUNCTION CALLING ==========
     
-    # Load environment variables
-    load_dotenv()
-    
-    # Configure Gemini with API key
-    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-    if not GEMINI_API_KEY:
-        # Fallback: try GOOGLE_API_KEY
-        GEMINI_API_KEY = os.getenv("GOOGLE_API_KEY")
-    
-    if not GEMINI_API_KEY:
+    try:
+        client = get_llm()
+    except ValueError as exc:
+        if not str(exc).startswith("Missing GEMINI_API_KEY"):
+            raise
         return {
             "intent": intent,
             "answer": (
-                "API key not configured. Please set GEMINI_API_KEY or GOOGLE_API_KEY "
-                "in your .env file."
+                "API key not configured. Please set GEMINI_API_KEY in the project-root "
+                ".env file."
             ),
             "route": "error:no_api_key",
             "tool_calls": [],
@@ -237,13 +230,8 @@ def handle_user_message_agentic(
             "router_info": router_info,
         }
     
-    # Configure Gemini
-    genai.configure(api_key=GEMINI_API_KEY)
-    
-    # Configure Gemini with tools
-    model = genai.GenerativeModel(
-        model_name='models/gemini-2.5-flash',
-        tools=[{"function_declarations": GEMINI_TOOL_DEFINITIONS}]
+    generation_config = types.GenerateContentConfig(
+        tools=[types.Tool(function_declarations=GEMINI_TOOL_DEFINITIONS)]
     )
     
     # Build conversation context with user_id awareness
@@ -302,7 +290,7 @@ Available tools: {', '.join([t['name'] for t in GEMINI_TOOL_DEFINITIONS])}
 """
     
     # Format history
-    formatted_history = format_history_for_gemini(conversation_history)
+    contents: List[Any] = format_history_for_gemini(conversation_history)
     
     # Agentic loop (max 10 iterations to prevent infinite loops)
     tool_calls_log = []
@@ -311,14 +299,17 @@ Available tools: {', '.join([t['name'] for t in GEMINI_TOOL_DEFINITIONS])}
     tool_result = None
 
     try:
-        # Start chat with history
-        chat = model.start_chat(history=formatted_history)
-        
         # Send initial user message with system context
         full_user_message = f"{system_prompt}\n\nUser question: {user_message}"
-        response = chat.send_message(full_user_message)
+        contents.append({"role": "user", "parts": [{"text": full_user_message}]})
         
         for iteration in range(10):
+            response = client.models.generate_content(
+                model=GEMINI_MODEL_NAME,
+                contents=contents,
+                config=generation_config,
+            )
+
             # Better error handling for response
             if not response.candidates:
                 print("[Agent Error] No candidates in response")
@@ -329,6 +320,7 @@ Available tools: {', '.join([t['name'] for t in GEMINI_TOOL_DEFINITIONS])}
                 print("[Agent Error] No content parts in candidate")
                 break
             
+            contents.append(candidate.content)
             first_part = candidate.content.parts[0]
             
             # Check if model wants to call a function
@@ -354,20 +346,18 @@ Available tools: {', '.join([t['name'] for t in GEMINI_TOOL_DEFINITIONS])}
                 print(f"[Agent] Tool result: {tool_result}")
                 
                 # Send function response back to continue the conversation
-                response = chat.send_message(
-                    genai.protos.Content(
+                contents.append(
+                    types.Content(
+                        role="user",
                         parts=[
-                            genai.protos.Part(
-                                function_response=genai.protos.FunctionResponse(
-                                    name=tool_name,
-                                    response={"result": tool_result}
-                                )
+                            types.Part.from_function_response(
+                                name=tool_name,
+                                response={"result": tool_result},
+                                id=function_call.id,
                             )
-                        ]
+                        ],
                     )
                 )
-                
-                # Continue loop - the model will process the result
                 continue
                 
             elif hasattr(first_part, 'text') and first_part.text:
@@ -410,7 +400,39 @@ Available tools: {', '.join([t['name'] for t in GEMINI_TOOL_DEFINITIONS])}
             return handle_user_message_fallback(
                 user_message, user_id, today, router_info, intent
             )
-    
+
+    except errors.APIError as exc:
+        print(f"[Agent Error] Gemini API returned {exc.code} {exc.status}.")
+
+        if tool_calls_log and isinstance(tool_result, dict) and "message" in tool_result:
+            return {
+                "intent": intent,
+                "answer": tool_result["message"],
+                "route": "gemini:error_with_partial_results",
+                "tool_calls": tool_calls_log,
+                "iterations": len(tool_calls_log),
+                "router_info": router_info,
+            }
+
+        if exc.code in (429, 500, 502, 503, 504):
+            answer = "Gemini is temporarily unavailable or busy. Please try again shortly."
+            route = "error:gemini_unavailable"
+        else:
+            answer = (
+                f"Gemini returned an API error ({exc.code}). Please check the backend "
+                "logs and your API key configuration."
+            )
+            route = "error:gemini_api"
+
+        return {
+            "intent": intent,
+            "answer": answer,
+            "route": route,
+            "tool_calls": tool_calls_log,
+            "iterations": len(tool_calls_log),
+            "router_info": router_info,
+        }
+
     except Exception as e:
         import traceback
         print(f"[Agent Error] {str(e)}")

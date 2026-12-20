@@ -70,22 +70,22 @@ def detect_category(text: str) -> Optional[str]:
 
 
 def is_chitchat(lowered: str) -> bool:
-    # Keep chitchat STRICT: short greetings / thanks etc.
+    phrases = [
+        "hi",
+        "hello",
+        "hey",
+        "how are you",
+        "how r you",
+        "who are you",
+        "what can you do",
+        "thanks",
+        "thank you",
+        "good morning",
+        "good evening",
+    ]
     return any(
-        phrase in lowered
-        for phrase in [
-            " hi",        # leading space to avoid matching "this"
-            "hello",
-            " hey",
-            "how are you",
-            "how r you",
-            "who are you",
-            "what can you do",
-            "thanks",
-            "thank you",
-            "good morning",
-            "good evening",
-        ]
+        re.search(rf"\b{re.escape(phrase)}\b", lowered)
+        for phrase in phrases
     )
 
 

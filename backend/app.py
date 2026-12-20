@@ -6,8 +6,11 @@ FastAPI application with authentication, session management, and agentic orchest
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from typing import Optional
 
@@ -36,6 +39,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+FRONTEND_INDEX = Path(__file__).resolve().parents[1] / "frontend" / "index.html"
 
 
 # ==================== PYDANTIC MODELS ====================
@@ -72,6 +77,11 @@ class ChatResponse(BaseModel):
 
 
 # ==================== ENDPOINTS ====================
+
+@app.get("/", include_in_schema=False)
+async def frontend():
+    return FileResponse(FRONTEND_INDEX)
+
 
 @app.get("/health")
 async def health_check():

@@ -1,26 +1,52 @@
-RUN THIS COMMAND IN YOUR CMD:
-git clone https://github.com/abhinavk0220/ecommerce_chat_assistant.git
-____________________________________________________________________________________________
-ONCE THE FOLDER IS CREATED:
-1)go to the root directory 
-__________________________________________
-ACTIVATE THE VIRTUAL ENVIRONMENT:
-2)use the command:
-__________________________________________
-myEnv\Scripts\activate
-__________________________________________
-3)install the requirements from the requirements file 
-4)use the command :
-__________________________________________ 
-pip install requirements.txt
+From the repository root in PowerShell:
 
-_____________________________________________
-GO INSIDE BACKEND FILE AND START THE BACKEND SERVER
-5)use the command :
-__________________________________________
-uvicorn app:app --reload
-__________________________________________
-NOW GO INSIDE THE FRONTEND FILE AND SIMPLY OPEN INDEX.HTML IN YOUR BROWSER
-__________________________________________
+1. Activate the existing virtual environment, or create one:
 
-YOU ARE GOOD TO GO
+   ```powershell
+   py -3.12 -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   ```
+
+2. Install the project dependencies:
+
+   ```powershell
+   python -m pip install --upgrade pip
+   python -m pip install -r requirements.txt
+   ```
+
+3. Copy `sample_env.txt` to `.env` in the repository root. Open `.env` and
+   replace the placeholder with your Gemini API key:
+
+   ```text
+   GEMINI_API_KEY=your_actual_key
+   ```
+
+   Keep the key in this root `.env` file; do not put it in frontend files or
+   commit it.
+
+   The first RAG run may also download the sentence-transformer model used for
+   local embeddings.
+
+4. Start the backend:
+
+   ```powershell
+   Set-Location backend
+   python -m uvicorn app:app --reload
+   ```
+
+   The UI is at `http://127.0.0.1:8000/`. The API health check is at
+   `http://127.0.0.1:8000/health`, and interactive API docs are at
+   `http://127.0.0.1:8000/docs`.
+
+5. To run the included Gemini smoke test, open a second terminal at the
+   repository root with the virtual environment activated:
+
+   ```powershell
+   python -m test.test
+   ```
+
+6. To run the sample evaluation cases from the backend directory:
+
+   ```powershell
+   python generation_eval.py
+   ```

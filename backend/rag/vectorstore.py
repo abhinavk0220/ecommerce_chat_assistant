@@ -19,7 +19,7 @@ from typing import List
 import shutil
 
 
-from langchain_community.vectorstores import Chroma
+from langchain_chroma import Chroma
 from langchain_core.documents import Document
 
 from .embeddings import get_embedding_model
@@ -55,8 +55,6 @@ def build_vectorstore_from_chunks(
         persist_directory=str(persist_directory),
     )
 
-    # Persist to disk explicitly (though Chroma does it implicitly as well)
-    vectordb.persist()
     return vectordb
 
 

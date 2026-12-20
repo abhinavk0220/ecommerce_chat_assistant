@@ -1,6 +1,9 @@
-from backend.llm_adapter import get_llm
+from backend.llm_adapter import GEMINI_MODEL_NAME, get_llm
 
-llm = get_llm(provider="gemini")
+client = get_llm(provider="gemini")
 
-response = llm.generate_content("Hey! Gemini setup is working. Confirm?")
+response = client.models.generate_content(
+    model=GEMINI_MODEL_NAME,
+    contents="Hey! Gemini setup is working. Confirm?",
+)
 print(response.text)

@@ -20,7 +20,7 @@ from typing import List, Dict, Any
 from langchain_core.documents import Document
 
 from .vectorstore import get_vectorstore
-from llm_adapter import get_llm
+from llm_adapter import GEMINI_MODEL_NAME, get_llm
 
 def dedupe_docs(docs: List[Document]) -> List[Document]:
     """
@@ -109,8 +109,11 @@ def answer_with_rag(
     prompt = build_rag_prompt(question, context_docs)
 
     # Step 3: call Gemini LLM
-    llm = get_llm(provider="gemini")
-    response = llm.generate_content(prompt)
+    client = get_llm(provider="gemini")
+    response = client.models.generate_content(
+        model=GEMINI_MODEL_NAME,
+        contents=prompt,
+    )
 
     answer_text = response.text if hasattr(response, "text") else str(response)
 

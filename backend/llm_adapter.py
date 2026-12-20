@@ -1,28 +1,21 @@
-# backend/llm_adapter.py
-
 import os
+from pathlib import Path
+
 from dotenv import load_dotenv
-import google.generativeai as genai
+from google import genai
 
-# Load environment variables from .env
-load_dotenv()
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+GEMINI_MODEL_NAME = "gemini-3.8-flash"
 
-GEMINI_API_KEY = os.getenv("GOOGLE_API_KEY")
 
-def get_llm(provider="gemini", model_name="models/gemini-2.5-flash"):
-    """
-    Returns a configured LLM client based on provider choice.
-    Supports Gemini for production and allows future extension to Ollama.
-    """
-    
-    if provider == "gemini":
-        if not GEMINI_API_KEY:
-            raise ValueError("Missing GEMINI_API_KEY in .env")
-        
-        genai.configure(api_key=GEMINI_API_KEY)
-        model = genai.GenerativeModel(model_name=model_name)
-        return model
-    
-    else:
+def get_llm(provider: str = "gemini") -> genai.Client:
+    if provider != "gemini":
         raise ValueError(f"Provider '{provider}' not supported yet! Only 'gemini' available.")
+
+    load_dotenv(PROJECT_ROOT / ".env")
+    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if not api_key:
+        raise ValueError("Missing GEMINI_API_KEY in the project-root .env file.")
+
+    return genai.Client(api_key=api_key)
 
