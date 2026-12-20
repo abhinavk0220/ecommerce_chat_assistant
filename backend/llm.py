@@ -88,6 +88,49 @@ def get_client() -> genai.Client:
     raise LLMConfigError(f"Unknown LLM_BACKEND '{backend}'. Use 'aistudio' or 'vertex'.")
 
 
+def _chat_model(model: str, temperature: float, max_retries: int):
+    from langchain_google_genai import ChatGoogleGenerativeAI
+
+    common = dict(model=model, temperature=temperature, max_retries=max_retries,
+                  timeout=float(os.getenv("LLM_TIMEOUT_S", "30")))
+    if llm_backend() == "vertex":
+        project = os.getenv("GOOGLE_CLOUD_PROJECT", "").strip()
+        if not project:
+            raise LLMConfigError("GOOGLE_CLOUD_PROJECT is required when LLM_BACKEND=vertex.")
+        return ChatGoogleGenerativeAI(vertexai=True, project=project,
+                                      location=os.getenv("GOOGLE_CLOUD_LOCATION", "global"), **common)
+    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if not api_key:
+        raise LLMConfigError("GEMINI_API_KEY is not set in the environment or .env.")
+    return ChatGoogleGenerativeAI(google_api_key=api_key, **common)
+
+
+def build_chat_model(tools: list | None = None, temperature: float = 0.2):
+    """
+    LangChain chat model for the LangGraph agents: primary with retries, then the
+    fallback model. Same env vars and backend switch as generate().
+    """
+    models = model_chain()
+    retries = int(os.getenv("LLM_MAX_RETRIES", "3"))
+    runnables = []
+    for index, name in enumerate(models):
+        chat = _chat_model(name, temperature, max_retries=retries if index == 0 else 1)
+        runnables.append(chat.bind_tools(tools) if tools else chat)
+    primary, fallbacks = runnables[0], runnables[1:]
+    return primary.with_fallbacks(fallbacks) if fallbacks else primary
+
+
+def build_structured_model(schema, temperature: float = 0.0):
+    """Chat model that returns an instance of the given Pydantic schema, with fallback."""
+    models = model_chain()
+    retries = int(os.getenv("LLM_MAX_RETRIES", "3"))
+    runnables = [
+        _chat_model(name, temperature, max_retries=retries if i == 0 else 1).with_structured_output(schema)
+        for i, name in enumerate(models)
+    ]
+    return runnables[0].with_fallbacks(runnables[1:]) if len(runnables) > 1 else runnables[0]
+
+
 def _backoff_seconds(attempt: int) -> float:
     # 1s, 2s, 4s ... capped at 8s, with jitter so retries do not synchronise.
     return min(8.0, 2.0 ** attempt) * random.uniform(0.5, 1.0)
@@ -123,8 +166,11 @@ def generate(
                           latency_ms=round((time.perf_counter() - started) * 1000))
                 return response
 
-            # A model that hung for the full timeout is overloaded: retrying it costs
-            # another full timeout, so go straight to the fallback instead.
+            # A model that hung for the full timeout (client-side, or Gemini's own
+            # DEADLINE_EXCEEDED) is overloaded: retrying costs another full timeout,
+            # so go straight to the fallback instead.
+            if getattr(last_exc, "status", None) == "DEADLINE_EXCEEDED":
+                timed_out = True
             if code in RETRYABLE_CODES and attempt < max_retries and not timed_out:
                 delay = _backoff_seconds(attempt)
                 log_event("llm_retry", "WARNING", purpose=purpose, model=model, code=code,

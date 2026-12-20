@@ -6,6 +6,7 @@ FastAPI application with authentication, session management, and agentic orchest
 
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from pydantic import BaseModel
 from typing import Optional
 
 from agent.orchestrator import handle_user_message
+from graph.builder import run_graph
 from guardrails import apply_guardrails, GuardrailResult
 from bootstrap import run as bootstrap
 from database.db_manager import db
@@ -84,6 +86,7 @@ class ChatResponse(BaseModel):
     guardrail_triggered: bool = False
     guardrail_reason: str | None = None
     authenticated: bool = False
+    trace: list = []
 
 
 # ==================== ENDPOINTS ====================
@@ -215,8 +218,10 @@ async def chat_endpoint(payload: ChatRequest):
         user_id=user_id
     )
     
-    # Call agentic orchestrator
-    result = handle_user_message(
+    # AGENT_MODE=graph (default): LangGraph multi-agent system.
+    # AGENT_MODE=legacy: the original single agent, kept as the security baseline.
+    agent = run_graph if os.getenv("AGENT_MODE", "graph") == "graph" else handle_user_message
+    result = agent(
         user_message=raw_message,
         conversation_history=conversation_history,
         user_id=user_id,
@@ -246,6 +251,7 @@ async def chat_endpoint(payload: ChatRequest):
         guardrail_triggered=False,
         guardrail_reason=None,
         authenticated=user_id is not None,
+        trace=result.get("trace", []),
     )
 
 
