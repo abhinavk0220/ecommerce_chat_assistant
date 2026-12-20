@@ -6,6 +6,7 @@ FastAPI application with authentication, session management, and agentic orchest
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Header
@@ -16,6 +17,7 @@ from typing import Optional
 
 from agent.orchestrator import handle_user_message
 from guardrails import apply_guardrails, GuardrailResult
+from bootstrap import run as bootstrap
 from database.db_manager import db
 from auth.auth_manager import (
     authenticate_user,
@@ -25,7 +27,14 @@ from auth.auth_manager import (
     logout_session
 )
 
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    bootstrap()  # seed users, build the index if missing, warm the embedding model
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Ecommerce RAG Assistant",
     description="Agentic RAG + Tools workflow for ecommerce support",
     version="1.0.0",
@@ -74,6 +83,7 @@ class ChatResponse(BaseModel):
     from_cache: bool = False
     guardrail_triggered: bool = False
     guardrail_reason: str | None = None
+    authenticated: bool = False
 
 
 # ==================== ENDPOINTS ====================
@@ -150,8 +160,10 @@ async def chat_endpoint(payload: ChatRequest):
     raw_message = payload.user_message
     session_id = payload.session_id
     
-    # Create anonymous session if none provided
-    if not session_id:
+    # Create an anonymous session if none was provided, or if the one provided is
+    # unknown or ended (e.g. the container restarted and SQLite was reset).
+    session = db.get_session(session_id) if session_id else None
+    if not session or not session.get("is_active"):
         session_id = create_anonymous_session()
     
     # Get user_id from session (if logged in)
@@ -189,6 +201,7 @@ async def chat_endpoint(payload: ChatRequest):
             from_cache=False,
             guardrail_triggered=True,
             guardrail_reason=gr.reason,
+            authenticated=user_id is not None,
         )
     
     # Load conversation history (last 20 messages)
@@ -232,6 +245,7 @@ async def chat_endpoint(payload: ChatRequest):
         from_cache=False,
         guardrail_triggered=False,
         guardrail_reason=None,
+        authenticated=user_id is not None,
     )
 
 

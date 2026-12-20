@@ -1,0 +1,10 @@
+# Allowlist: send only what the image needs. Keeps .env, .venv, .git,
+# the local SQLite DB and the local vectorstore out of the build context.
+*
+!requirements.txt
+!backend/
+!frontend/
+!data/raw/
+!data/structured/
+**/__pycache__
+**/*.pyc

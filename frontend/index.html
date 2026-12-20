@@ -380,7 +380,7 @@
   </div>
 
   <script>
-    const API_URL = "http://127.0.0.1:8000";
+    const API_URL = "";  // same origin: FastAPI serves this page and the API
 
     let sessionId = localStorage.getItem("session_id");
     let currentUser = JSON.parse(localStorage.getItem("current_user") || "null");
@@ -537,6 +537,16 @@
         }
 
         const data = await res.json();
+        if (data.session_id && data.session_id !== sessionId) {
+          sessionId = data.session_id;
+          localStorage.setItem("session_id", sessionId);
+        }
+        if (currentUser && !data.authenticated) {
+          currentUser = null;
+          localStorage.removeItem("current_user");
+          updateUserSection();
+          appendMessage("bot", "Your session expired. Please log in again for order-related questions.", "Route: session_reset");
+        }
         const meta = `Intent: ${data.intent} • Route: ${data.route} • Iterations: ${data.iterations}`;
         appendMessage("bot", data.answer, meta);
       } catch (err) {

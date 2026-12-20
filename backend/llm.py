@@ -14,7 +14,8 @@ backend come from environment variables only:
     LLM_MAX_RETRIES        retries per model on transient errors, default 3
 
 Call policy for generate():
-  * 429 / 5xx / timeout: retry the same model with exponential backoff + jitter.
+  * 429 / 5xx: retry the same model with exponential backoff + jitter.
+  * Client timeout: go straight to the fallback (retrying costs another full timeout).
   * Still failing, or 403 / 404 (model unavailable or bad id): try the fallback.
   * Any other error (400 bad request, 401 bad key): raise at once, because the
     fallback model would fail the same way.
@@ -107,12 +108,13 @@ def generate(
     for index, model in enumerate(models):
         for attempt in range(max_retries + 1):
             started = time.perf_counter()
+            timed_out = False
             try:
                 response = client.models.generate_content(model=model, contents=contents, config=config)
             except errors.APIError as exc:
                 last_exc, code = exc, exc.code
             except httpx.TimeoutException as exc:
-                last_exc, code = exc, 504
+                last_exc, code, timed_out = exc, 504, True
             else:
                 if index > 0:
                     log_event("llm_fallback_used", "WARNING", purpose=purpose, model=model,
@@ -121,7 +123,9 @@ def generate(
                           latency_ms=round((time.perf_counter() - started) * 1000))
                 return response
 
-            if code in RETRYABLE_CODES and attempt < max_retries:
+            # A model that hung for the full timeout is overloaded: retrying it costs
+            # another full timeout, so go straight to the fallback instead.
+            if code in RETRYABLE_CODES and attempt < max_retries and not timed_out:
                 delay = _backoff_seconds(attempt)
                 log_event("llm_retry", "WARNING", purpose=purpose, model=model, code=code,
                           attempt=attempt + 1, sleep_s=round(delay, 2))

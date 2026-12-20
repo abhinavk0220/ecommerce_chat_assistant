@@ -15,6 +15,7 @@ We use Chroma because:
 """
 
 from pathlib import Path
+from functools import lru_cache
 from typing import List
 import shutil
 
@@ -55,9 +56,11 @@ def build_vectorstore_from_chunks(
         persist_directory=str(persist_directory),
     )
 
+    get_vectorstore.cache_clear()  # drop any handle to the old index
     return vectordb
 
 
+@lru_cache(maxsize=1)
 def get_vectorstore(
     persist_directory: Path = VECTORSTORE_DIR,
 ) -> Chroma:

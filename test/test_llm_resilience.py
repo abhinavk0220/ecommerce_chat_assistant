@@ -67,6 +67,14 @@ def test_bad_model_id_404_falls_back_without_retry(setup):
     assert models.calls == ["primary", "fallback"]
 
 
+def test_timeout_falls_back_without_retry(setup):
+    import httpx
+
+    models = setup({"primary": [httpx.ReadTimeout("slow")], "fallback": ["ok-fallback"]})
+    assert llm.generate("hi") == "ok-fallback"
+    assert models.calls == ["primary", "fallback"]
+
+
 def test_400_bad_request_fails_fast(setup):
     models = setup({"primary": [api_error(400)], "fallback": ["never"]})
     with pytest.raises(errors.ClientError):
