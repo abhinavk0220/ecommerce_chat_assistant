@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from google.genai import errors
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+# backend is on sys.path via conftest.py
 
 import llm  # noqa: E402
 

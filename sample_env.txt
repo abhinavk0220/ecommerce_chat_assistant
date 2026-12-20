@@ -13,3 +13,6 @@ GOOGLE_CLOUD_LOCATION=global
 # Optional tuning
 LLM_TIMEOUT_S=30
 LLM_MAX_RETRIES=3
+
+# Watchdog admin endpoints: send as the X-Admin-Token header. Unset = endpoints disabled.
+ADMIN_TOKEN=

@@ -104,7 +104,10 @@ def run_graph(user_message: str, conversation_history: list[dict[str, Any]], use
                 "intent": "error", "route": "error:llm_unavailable", "tool_calls": [], "iterations": 0,
                 "router_info": {}, "trace": []}
 
+    tokens = sum((m.usage_metadata or {}).get("total_tokens", 0)
+                 for m in final.get("messages", []) if isinstance(m, AIMessage) and m.usage_metadata)
     return {
+        "tokens": tokens,
         "answer": final.get("final_answer") or nodes.SAFE_FAILURE,
         "intent": final.get("intent") or "unknown",
         "route": final.get("route") or "graph",

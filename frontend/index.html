@@ -532,6 +532,11 @@
           }),
         });
 
+        if (res.status === 429) {
+          const body = await res.json().catch(() => ({}));
+          appendMessage("bot", body.detail || "Too many requests. Please wait a moment.", "Route: watchdog");
+          return;
+        }
         if (!res.ok) {
           throw new Error("HTTP " + res.status);
         }

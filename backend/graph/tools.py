@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
+import watchdog
 from observability import log_event
 from rag.policy_search import search_policy
 from tools.order_tool import find_order_by_id, get_order_status_tool
@@ -165,6 +166,9 @@ def execute(name: str, raw_args: dict[str, Any], ctx: ToolContext) -> dict[str, 
     def deny(reason: str, message: str, severity: str = "WARNING", **extra: Any) -> dict[str, Any]:
         log_event("tool_call", severity, **audit, decision="denied", reason=reason, **extra)
         return {"ok": False, "error": message}
+
+    if watchdog.is_locked(ctx.session_id, ctx.user_id):
+        return deny("session_locked", "This session is temporarily locked for security reasons.")
 
     spec = REGISTRY.get(name)
     if spec is None or name not in ALLOWLISTS.get(ctx.agent, ()):

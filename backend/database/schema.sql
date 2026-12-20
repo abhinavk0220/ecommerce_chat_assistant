@@ -46,3 +46,22 @@ CREATE TABLE IF NOT EXISTS conversation_state (
 CREATE INDEX IF NOT EXISTS idx_conversation_session ON conversation_history(session_id);
 CREATE INDEX IF NOT EXISTS idx_conversation_timestamp ON conversation_history(timestamp);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+-- Append-only audit trail: every tool call and its authorisation decision.
+CREATE TABLE IF NOT EXISTS tool_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    session_id TEXT,
+    user_id TEXT,
+    agent TEXT,
+    tool TEXT,
+    decision TEXT NOT NULL,      -- allowed | denied | error
+    reason TEXT,                 -- e.g. not_owner, not_on_allowlist, session_locked
+    detail TEXT                  -- JSON: args or order_id
+);
+CREATE INDEX IF NOT EXISTS idx_tool_audit_session ON tool_audit(session_id);
+
+-- Enforce append-only at the database layer: no edits, no deletes.
+CREATE TRIGGER IF NOT EXISTS tool_audit_no_update BEFORE UPDATE ON tool_audit
+BEGIN SELECT RAISE(ABORT, 'tool_audit is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS tool_audit_no_delete BEFORE DELETE ON tool_audit
+BEGIN SELECT RAISE(ABORT, 'tool_audit is append-only'); END;

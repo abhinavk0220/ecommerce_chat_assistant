@@ -6,18 +6,23 @@ FastAPI application with authentication, session management, and agentic orchest
 
 from __future__ import annotations
 
+import hmac
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Header
+from fastapi import FastAPI, HTTPException, Header, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from typing import Optional
 
 from agent.orchestrator import handle_user_message
+import watchdog
 from graph.builder import run_graph
+from observability import log_event, recent_events
+from rag.policy_search import cache_stats
 from guardrails import apply_guardrails, GuardrailResult
 from bootstrap import run as bootstrap
 from database.db_manager import db
@@ -171,10 +176,20 @@ async def chat_endpoint(payload: ChatRequest):
     
     # Get user_id from session (if logged in)
     user_id = get_session_user(session_id)
+
+    # Watchdog: refuse locked (circuit open) or throttled subjects before any work.
+    blocked = watchdog.block_reason(session_id, user_id)
+    if blocked:
+        reason, seconds = blocked
+        message = ("Too many suspicious requests: this session is locked for security reasons. "
+                   f"Try again in {seconds // 60 + 1} minute(s)." if reason == "locked" else
+                   f"Too many requests. Please wait {seconds} seconds.")
+        raise HTTPException(status_code=429, detail=message, headers={"Retry-After": str(seconds)})
     
     # Apply guardrails
     gr: GuardrailResult = apply_guardrails(raw_message)
     if not gr.allowed:
+        log_event("guardrail_block", "WARNING", session_id=session_id, user_id=user_id, reason=gr.reason)
         # Save blocked message to history
         db.add_message(
             session_id=session_id,
@@ -221,6 +236,7 @@ async def chat_endpoint(payload: ChatRequest):
     # AGENT_MODE=graph (default): LangGraph multi-agent system.
     # AGENT_MODE=legacy: the original single agent, kept as the security baseline.
     agent = run_graph if os.getenv("AGENT_MODE", "graph") == "graph" else handle_user_message
+    started = time.perf_counter()
     result = agent(
         user_message=raw_message,
         conversation_history=conversation_history,
@@ -228,6 +244,8 @@ async def chat_endpoint(payload: ChatRequest):
         session_id=session_id
     )
     
+    watchdog.observe_request(session_id, user_id, time.perf_counter() - started, result.get("tokens", 0))
+
     # Save assistant response
     db.add_message(
         session_id=session_id,
@@ -253,6 +271,41 @@ async def chat_endpoint(payload: ChatRequest):
         authenticated=user_id is not None,
         trace=result.get("trace", []),
     )
+
+
+# ==================== ADMIN (watchdog) ====================
+
+SECURITY_EVENTS = {
+    "identity_mismatch", "output_blocked", "output_redacted", "cross_user_reference", "tool_args_dropped",
+    "strike", "circuit_open", "tool_rate", "loop_spike", "latency_spike", "token_spike", "guardrail_block",
+}
+
+
+def _require_admin(token: str | None) -> None:
+    expected = os.getenv("ADMIN_TOKEN", "")
+    if not expected:
+        raise HTTPException(status_code=503, detail="Admin endpoints are disabled (ADMIN_TOKEN not set).")
+    if not token or not hmac.compare_digest(token, expected):
+        raise HTTPException(status_code=401, detail="Invalid admin token.")
+
+
+@app.get("/admin/events", include_in_schema=False)
+async def admin_events(x_admin_token: str | None = Header(None), limit: int = Query(50, ge=1, le=200),
+                       security_only: bool = True):
+    """Recent watchdog/security events, per-subject counters and cache stats."""
+    _require_admin(x_admin_token)
+    events = recent_events(200)
+    if security_only:
+        events = [e for e in events if e["event"] in SECURITY_EVENTS
+                  or (e["event"] == "tool_call" and e.get("decision") != "allowed")]
+    return {"events": events[-limit:][::-1], "subjects": watchdog.snapshot(), "cache": cache_stats()}
+
+
+@app.get("/admin/audit", include_in_schema=False)
+async def admin_audit(x_admin_token: str | None = Header(None), limit: int = Query(50, ge=1, le=200)):
+    """Append-only tool-call audit trail with authorisation decisions."""
+    _require_admin(x_admin_token)
+    return {"audit": watchdog.recent_audit(limit)}
 
 
 @app.get("/session/{session_id}/history")
