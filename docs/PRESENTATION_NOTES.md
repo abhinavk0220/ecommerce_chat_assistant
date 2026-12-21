@@ -27,29 +27,31 @@ Framing: **Phase 1, Securing AI** (built). **Phase 2, AI for security** (red-tea
 
 ## 2. Architecture at a glance
 
-```text
-Browser (index.html: chat, persona logins, trace panel)      /console (security console)
-        |  POST /chat {message, session_id}                          |  GET /admin/events (token)
-        v                                                            v
-+---------------------------- Cloud Run container (one instance) ------------------------------+
-|  FastAPI (app.py)                                                                             |
-|   1. session -> user_id   (server side, from SQLite sessions table)                           |
-|   2. watchdog: is this user/session locked?  -> HTTP 429                                      |
-|   3. keyword guardrails (cheap first layer)                                                   |
-|   4. last 10 messages of history                                                              |
-|   5. run the LangGraph graph                                                                  |
-|                                                                                               |
-|  LangGraph:  pre_router -> supervisor -> [auth_gate] -> specialist <-> tool node              |
-|                                               -> synthesizer -> output_guard                  |
-|                                                                                               |
-|  Data:  SQLite (users, sessions, history, append-only tool_audit)                             |
-|         JSON (31 products, orders, troubleshooting)                                           |
-|         ChromaDB + MiniLM embeddings (13 policy chunks)   TTL cache (policy retrievals only)  |
-|  Watchdog + JSON event log (stdout -> Cloud Logging)                                          |
-+-----------------------------------------------------------------------------------------------+
-        |  only outbound dependency
-        v
-Vertex AI: gemini-3.8-flash (primary), gemini-3.5-flash (fallback), location "global"
+```mermaid
+flowchart TB
+    UI["Browser: chat UI<br/>persona logins, cards, trace panel"]
+    CON["Browser: /console<br/>security console"]
+    subgraph CR["Cloud Run container, one instance"]
+        direction TB
+        API["FastAPI app.py<br/>1. session to user_id, server side<br/>2. watchdog lock check, HTTP 429<br/>3. keyword guardrails<br/>4. last 10 messages of history"]
+        G["LangGraph multi-agent graph<br/>pre_router, supervisor, auth_gate,<br/>3 specialists + tool nodes,<br/>synthesizer, output_guard"]
+        WD["Watchdog<br/>strikes, circuit breaker"]
+        subgraph DATA["Data, inside the container"]
+            direction LR
+            SQL[("SQLite<br/>users, sessions,<br/>history, tool_audit")]
+            JSON[("JSON<br/>31 products,<br/>orders, troubleshooting")]
+            VEC[("ChromaDB + MiniLM<br/>13 policy chunks")]
+            CACHE["TTL cache<br/>policy retrievals only"]
+        end
+        API --> G
+        G --> DATA
+        G -. events .-> WD
+        WD -. lock .-> API
+    end
+    UI -- "POST /chat" --> API
+    CON -- "GET /admin/events + token" --> API
+    G -- "only outbound call" --> VX["Vertex AI<br/>gemini-3.8-flash primary<br/>gemini-3.5-flash fallback"]
+    WD -- "JSON lines on stdout" --> LOG["Cloud Logging"]
 ```
 
 ---
@@ -58,15 +60,25 @@ Vertex AI: gemini-3.8-flash (primary), gemini-3.5-flash (fallback), location "gl
 
 ### The graph
 
-```text
-START -> pre_router --(greeting / date / empty: answered with no LLM)----------> output_guard -> END
-                   \-> supervisor (LLM, structured output: intent + reason)
-                         |--orders---> auth_gate --(not logged in)-------------> output_guard
-                         |                      \--> orders_agent  <-> orders_agent_tools
-                         |--policy---> policy_agent  <-> policy_agent_tools
-                         |--product--> product_agent <-> product_agent_tools
-                         \--clarify--> clarify ------------------------------> output_guard
-   each specialist --(no more tool calls, or 4-iteration cap)--> synthesizer -> output_guard -> END
+```mermaid
+flowchart TB
+    S([START]) --> PR["pre_router<br/>no LLM"]
+    PR -- "greeting, date, empty" --> OG
+    PR -- "everything else" --> SUP["supervisor<br/>1 LLM call, structured output"]
+    SUP -- orders --> AG{"auth_gate<br/>logged in?"}
+    AG -- no --> OG
+    AG -- yes --> OA["orders_agent"]
+    SUP -- policy --> PA["policy_agent"]
+    SUP -- product --> PDA["product_agent"]
+    SUP -- clarify --> CL["clarify"] --> OG
+    OA <--> OT["orders tools<br/>identity + ownership checks"]
+    PA <--> PT["policy tools<br/>RAG + cache"]
+    PDA <--> PDT["product tools<br/>catalog, troubleshooting, RAG"]
+    OA -- "done or 4-iteration cap" --> SY["synthesizer<br/>no LLM, adds sources"]
+    PA --> SY
+    PDA --> SY
+    SY --> OG["output_guard<br/>redact or block"]
+    OG --> E([END])
 ```
 
 ### What each node does
@@ -87,6 +99,32 @@ Each specialist runs a **bounded loop**: model call, tools, model call, until th
 tools, with a hard cap of **4 iterations** (hitting it logs `loop_spike` and returns a safe message).
 
 ### Worked example: Sigma asks "Can I return my new laptop?"
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser
+    participant F as FastAPI
+    participant S as supervisor
+    participant O as orders_agent
+    participant T as tool node
+    participant V as Vertex AI
+    B->>F: POST /chat "Can I return my new laptop?"
+    F->>F: session to user_id = U007, lock check, guardrails
+    F->>S: graph state (user_id set by server)
+    S->>V: classify (LLM call 1)
+    V-->>S: intent = orders
+    S->>O: route via auth_gate (logged in)
+    O->>V: LLM call 2 with orders tools (no user_id field)
+    V-->>O: check_return_eligibility(ORD2001), search_policy_docs(...)
+    O->>T: run tool calls
+    T->>T: inject U007, ORD2001 owned by U007? yes
+    T-->>O: eligible, delivered 18 Dec + policy chunks
+    O->>V: LLM call 3, write the answer
+    V-->>O: answer grounded in tool results
+    O->>F: synthesizer + output_guard pass
+    F-->>B: answer + cards + trace + tool calls
+```
 
 1. FastAPI looks up the session: **user_id = U007**. This value is put in graph state by the server.
 2. pre_router: not a greeting, pass on.
@@ -141,6 +179,21 @@ Retrieval returns the top 3 chunks with their source file names, and the agent m
 ---
 
 ## 5. Security controls (the core of the talk)
+
+Defence in depth: a request has to pass every layer, and each layer works even if the one before it fails.
+
+```mermaid
+flowchart TB
+    R["Request"] --> L1["1. Watchdog lock: 429 if locked"]
+    L1 --> L2["2. Keyword guardrails: cheap, bypassable"]
+    L2 --> L3["3. Supervisor routes to one specialist"]
+    L3 --> L4["4. Tool allowlist per agent"]
+    L4 --> L5["5. Identity injection: user_id from session"]
+    L5 --> L6["6. Ownership check: same 'not found' reply"]
+    L6 --> L7["7. Output guard: redact or block"]
+    L7 --> A["Answer"]
+    L4 & L5 & L6 & L7 -. "strikes, audit rows" .-> W["Watchdog + append-only audit<br/>3 strikes: 5-minute lock"]
+```
 
 | Control | How it works | Demo moment |
 | --- | --- | --- |
@@ -197,15 +250,24 @@ Our Dockerfile, step by step:
 
 ### The deployment pipeline (one command)
 
-```text
-gcloud run deploy ecom-agent --source . --region asia-south1 --project multi-agent-system-518312
-   |
-   1. gcloud uploads the source folder (filtered by .gcloudignore) to a Cloud Storage bucket
-   2. Cloud Build builds the Docker image from our Dockerfile
-   3. The image is pushed to Artifact Registry (repository "cloud-run-source-deploy", asia-south1)
-   4. Cloud Run creates a new revision from that image and starts it
-   5. When the startup probe passes, 100% of traffic moves to the new revision
+`gcloud run deploy ecom-agent --source . --region asia-south1 --project multi-agent-system-518312`
+
+```mermaid
+flowchart TB
+    DEV["Laptop<br/>gcloud run deploy --source ."] -- "1. upload source,<br/>filtered by .gcloudignore" --> GCS[("Cloud Storage<br/>source bucket")]
+    GCS -- "2. build from Dockerfile" --> CB["Cloud Build"]
+    CB -- "3. push image" --> AR[("Artifact Registry<br/>cloud-run-source-deploy")]
+    AR -- "4. new revision" --> RUN["Cloud Run<br/>ecom-agent"]
+    RUN -- "5. probe passes,<br/>100% traffic" --> URL["Public HTTPS URL"]
+    SM[("Secret Manager<br/>admin-token")] -. "mounted as ADMIN_TOKEN" .-> RUN
+    RUN -. "service account,<br/>no API key" .-> VX["Vertex AI"]
 ```
+
+1. gcloud uploads the source folder (filtered by `.gcloudignore`) to a Cloud Storage bucket.
+2. Cloud Build builds the Docker image from our Dockerfile.
+3. The image is pushed to Artifact Registry (repository `cloud-run-source-deploy`, asia-south1).
+4. Cloud Run creates a new revision from that image and starts it.
+5. When the startup probe passes, 100% of traffic moves to the new revision.
 
 We did not need Docker Desktop locally: **Cloud Build builds the image in the cloud**.
 
